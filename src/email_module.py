@@ -1,8 +1,6 @@
 import os
 import json
 import time
-import logging
-from datetime import datetime
 from pathlib import Path
 import imaplib
 import smtplib
@@ -11,30 +9,15 @@ from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.header import decode_header
 import email
-import threading
 from logger_utils import setup_logger
-
-# Configure logging
-log_dir = Path("logs")
-log_dir.mkdir(parents=True, exist_ok=True)
-email_log_file = log_dir / f"email_{datetime.now().strftime('%Y-%m-%d')}.log"
-
-email_logger = logging.getLogger("email")
-email_logger.setLevel(logging.INFO)
-if not email_logger.handlers:
-    fh = logging.FileHandler(email_log_file, encoding="utf-8")
-    sh = logging.StreamHandler()
-    formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
-    fh.setFormatter(formatter)
-    sh.setFormatter(formatter)
-    email_logger.addHandler(fh)
-    email_logger.addHandler(sh)
 
 class EmailNotifier:
     def __init__(self, config):
         self.logger = setup_logger("email", "email")
         self.email = config['sender_email']
-        self.password = config['sender_password']
+        # The password may be provided via environment variable so it does
+        # not have to be stored in the config file.
+        self.password = os.environ.get("RIM_FARM_EMAIL_PASSWORD") or config['sender_password']
         self.subscribers = config['subscribers']
         self.cam_path = Path("cam")
         self.last_imap_check = 0
@@ -86,7 +69,7 @@ class EmailNotifier:
             return False
 
     def get_latest_images(self, num=6):
-        """Get latest 10 images"""
+        """Get the latest num images"""
         try:
             if not self.cam_path.exists():
                 self.logger.warning(f"Camera path not found: {self.cam_path}")
@@ -302,18 +285,22 @@ class EmailNotifier:
 
 def start_email_service(config_path="config/config.json"):
     """Start email service"""
+    logger = setup_logger("email", "email")
     try:
-        with open(config_path, 'r') as f:
+        with open(config_path, 'r', encoding='utf-8') as f:
             config = json.load(f)
         
         email_notifier = EmailNotifier(config['email'])
         
         while True:
-            email_notifier.check_emails()
+            try:
+                email_notifier.check_emails()
+            except Exception as e:
+                logger.error(f"Email check iteration failed: {str(e)}")
             time.sleep(300)  # Check every 5 minutes
             
     except Exception as e:
-        email_logger.error(f"Failed to start email service: {str(e)}")
+        logger.error(f"Failed to start email service: {str(e)}")
 
 if __name__ == "__main__":
     start_email_service()

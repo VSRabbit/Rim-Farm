@@ -24,6 +24,14 @@ If you are interested in **Rim Farm**, we welcome your participation in developm
 
 ---
 > *"Let's plant the future together."*
+
+### Configuration
+
+1. Copy `config/config_example.json` to `config/config.json` and fill in your settings.
+2. Optionally set the environment variable `RIM_FARM_EMAIL_PASSWORD` to keep the email password out of the config file (it takes precedence over the config value).
+3. Install Python dependencies with `pip install -r requirements.txt`; the camera module requires the system tool `libcamera-jpeg` (part of the Raspberry Pi OS camera stack).
+4. Run `python src/main.py` — the config file is resolved relative to the project root, so it can be started from any directory.
+
 ### Progress Tracking
 
 | Feature           | Development Status |

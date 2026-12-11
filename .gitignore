@@ -2,3 +2,4 @@ config.json
 *.html
 cam
 *.pyc
+logs/

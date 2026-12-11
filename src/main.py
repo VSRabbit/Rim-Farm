@@ -1,6 +1,7 @@
 import threading
 import time
 import json
+from pathlib import Path
 from motor_control import MotorController
 from camera_module import CameraModule
 from email_module import EmailNotifier
@@ -8,26 +9,44 @@ from logger_utils import setup_logger
 
 logger = setup_logger("main", "main")
 
+# Resolve the config file relative to the project root so the program
+# can be started from any working directory.
+CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "config.json"
+
 def load_config():
-    with open('config/config.json') as f:
+    if not CONFIG_PATH.exists():
+        raise FileNotFoundError(
+            f"Config file not found: {CONFIG_PATH}. "
+            "Copy config/config_example.json to config/config.json first."
+        )
+    with open(CONFIG_PATH, encoding="utf-8") as f:
         return json.load(f)
 
 def run_motor_controller(motor):
     while True:
-        now = time.strftime("%H:%M")
-        motor.check_and_control(now)
-        time.sleep(30) 
+        try:
+            now = time.strftime("%H:%M")
+            motor.check_and_control(now)
+        except Exception:
+            logger.exception("Motor controller iteration failed")
+        time.sleep(30)
 
 def run_camera_module(camera):
     while True:
-        now = time.strftime("%H:%M")
-        camera.check_and_capture(now)
-        time.sleep(30) 
+        try:
+            now = time.strftime("%H:%M")
+            camera.check_and_capture(now)
+        except Exception:
+            logger.exception("Camera module iteration failed")
+        time.sleep(30)
 
 def run_email_module(email):
     while True:
-        email.check_emails()
-        time.sleep(60) 
+        try:
+            email.check_emails()
+        except Exception:
+            logger.exception("Email module iteration failed")
+        time.sleep(60)
 
 def main():
     try:

@@ -1,0 +1,4 @@
+# Python dependencies for Rim Farm (target: Raspberry Pi)
+# Note: photo capture uses the system tool `libcamera-jpeg`, which is
+# provided by the Raspberry Pi OS camera stack and is NOT installed via pip.
+RPi.GPIO>=0.7.1

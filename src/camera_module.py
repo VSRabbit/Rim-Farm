@@ -24,6 +24,11 @@ class CameraModule:
             self.metering = config.get("metering","centre")
             self.exposure = config.get("exposure", "normal")
             self.denoise = config.get("denoise", "auto")
+            # De-duplication state: capture each configured minute at most
+            # once per day and never run two captures at the same time.
+            self._captured_today = set()
+            self._capture_date = None
+            self._capturing = False
             # Ensure save path exists and has write permissions
             self.save_path.mkdir(parents=True, exist_ok=True)
             
@@ -99,13 +104,30 @@ class CameraModule:
 
     def check_and_capture(self, current_time_str):
         try:
-            if self.should_capture(current_time_str):
+            if not self.should_capture(current_time_str):
+                return
+
+            today = datetime.now().date()
+            if self._capture_date != today:
+                self._capture_date = today
+                self._captured_today.clear()
+
+            if current_time_str in self._captured_today:
+                return  # this minute was already captured
+            if self._capturing:
+                return  # a capture is still running
+
+            self._capturing = True
+            try:
                 self.logger.info(f"[{current_time_str}] Starting capture")
                 if self.take_photo():
+                    self._captured_today.add(current_time_str)
                     self.logger.info(f"[{current_time_str}] Capture successful")
                 else:
                     self.logger.error(f"[{current_time_str}] Capture failed")
-                
+            finally:
+                self._capturing = False
+
         except Exception as e:
             self.logger.error(f"Error during capture process: {str(e)}")
 

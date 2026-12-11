@@ -26,6 +26,13 @@
 ---
 > *"让我们一起种植未来。"*
 
+### 配置说明
+
+1. 将 `config/config_example.json` 复制为 `config/config.json` 并填写配置。
+2. 可选：设置环境变量 `RIM_FARM_EMAIL_PASSWORD` 提供邮箱密码，避免明文写在配置文件里（环境变量优先于配置文件）。
+3. 使用 `pip install -r requirements.txt` 安装 Python 依赖；摄像模块依赖系统工具 `libcamera-jpeg`（树莓派 OS 摄像头套件自带）。
+4. 运行 `python src/main.py` —— 配置文件按项目根目录解析，可在任意目录启动。
+
 ### 进度追踪
 
 | 功能      | 开发状态  |
