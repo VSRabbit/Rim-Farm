@@ -1,0 +1,25 @@
+# Rim Farm systemd service
+# Install instructions: see the Deployment section of README.md / README_zh.md
+# Adjust User / paths below to match your setup BEFORE installing.
+
+[Unit]
+Description=Rim Farm hydroponic control service
+
+[Service]
+Type=simple
+# Change to the account that owns the project directory
+# (the default user on older Raspberry Pi OS releases is "pi")
+User=pi
+Group=pi
+# WorkingDirectory must be the project root: config/config.json, logs/
+# and cam/ are resolved relative to it.
+WorkingDirectory=/home/pi/Rim-Farm
+ExecStart=/usr/bin/python3 /home/pi/Rim-Farm/src/main.py
+# Auto-restart if the process crashes or exits
+Restart=always
+RestartSec=10
+# Grace period before systemd force-kills the process on stop/restart
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

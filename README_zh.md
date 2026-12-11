@@ -33,6 +33,110 @@
 3. 使用 `pip install -r requirements.txt` 安装 Python 依赖；摄像模块依赖系统工具 `libcamera-jpeg`（树莓派 OS 摄像头套件自带）。
 4. 运行 `python src/main.py` —— 配置文件按项目根目录解析，可在任意目录启动。
 
+### 部署
+
+为保证服务长期稳定运行，可将 Rim Farm 注册为 systemd 服务，并启用树莓派硬件看门狗。两层保护各司其职：
+
+| 机制 | 应对的故障 | 配置位置 |
+|---|---|---|
+| systemd 服务（`deploy/rim-farm.service`） | 进程崩溃/退出 → 自动拉起 | 本仓库 |
+| 硬件看门狗（`/dev/watchdog`） | 整个系统死机 → 自动复位树莓派 | 系统配置 |
+
+#### 1. 安装 systemd 服务
+
+1. 按实际环境修改 `deploy/rim-farm.service` 中的 `User`、`WorkingDirectory`、`ExecStart`
+   （默认用户为 `pi` 时可不改；`WorkingDirectory` 必须指向项目根目录，
+   因为 `config/config.json`、`logs/`、`cam/` 都按项目根目录解析）。
+2. 安装并启用：
+
+   ```bash
+   sudo cp deploy/rim-farm.service /etc/systemd/system/rim-farm.service
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now rim-farm.service
+   ```
+
+3. 验证：
+
+   ```bash
+   systemctl status rim-farm.service   # 应为 active (running)
+   journalctl -u rim-farm.service -f   # 跟踪应用日志
+   ```
+
+4. 测试自动重启：`sudo systemctl kill rim-farm.service`，约 10 秒内服务应被重新拉起。
+
+> 说明：
+> - 当前程序只响应 Ctrl+C（SIGINT）。systemd 的 stop/restart 发送的是 SIGTERM，进程会被直接终止，
+>   来不及执行 GPIO 清理和邮件连接关闭。影响很小：服务重启后水泵状态会在 30 秒内按配置重新同步。
+>   如果希望 stop/restart 时也优雅清理，可在 `main.py` 中注册 SIGTERM 处理函数（设置一个
+>   `threading.Event`，主循环改为 `while not stop_event.wait(1)`，退出前执行清理）。
+> - 不要在本服务单元中使用 `WatchdogSec=`：程序不发送 sd_notify 心跳，systemd 会在每个周期误判服务无响应而反复重启它。进程级保活由 `Restart=always` 负责即可。
+> - 如需用环境变量提供邮箱密码，可在 `[Service]` 段加 `Environment=RIM_FARM_EMAIL_PASSWORD=...` 或 `EnvironmentFile=`（注意文件权限）。
+
+#### 2. 启用硬件看门狗（systemd 喂狗）
+
+树莓派 SoC 内置硬件看门狗（bcm2835-wdt 驱动，设备节点 `/dev/watchdog`）。
+谁打开这个设备谁就负责"喂狗"；喂狗停止（系统卡死）时硬件自动复位，等效于断电重启。
+**硬件超时上限约 15 秒**，配置值不要超过它。
+
+第一步——启用看门狗设备。在 `/boot/firmware/config.txt`（Bookworm 及更新系统）或 `/boot/config.txt`（更早系统）中加入：
+
+```
+dtparam=watchdog=on
+```
+
+重启后确认设备存在：
+
+```bash
+ls -l /dev/watchdog
+sudo wdctl                    # 应显示 Broadcom BCM2835 Watchdog timer
+dmesg | grep -i watchdog      # 若设备缺失，用此命令排查
+```
+
+第二步——由 systemd 喂狗。systemd 是 PID 1，由它喂狗最简单可靠。编辑 `/etc/systemd/system.conf`：
+
+```ini
+[Manager]
+RuntimeWatchdogSec=10
+RebootWatchdogSec=2min
+```
+
+- `RuntimeWatchdogSec=10` 是**超时时间**：systemd 打开 `/dev/watchdog` 并定期喂狗（约每 5 秒一次）；内核或 PID 1 卡死时约 10 秒后硬件复位。
+- `RebootWatchdogSec=2min`：重启/关机过程中保持看门狗武装，卡在半途的重启也会被强制完成（旧版 systemd 中叫 `ShutdownWatchdogSec`）。
+
+应用并验证：
+
+```bash
+sudo systemctl daemon-reexec
+sudo wdctl | head -4          # 超时显示 10 秒即生效
+dmesg | grep -i watchdog
+```
+
+#### 3. 测试
+
+**服务级**（安全）：
+
+```bash
+sudo systemctl kill rim-farm.service   # 验证 Restart=always 拉起
+sudo systemctl stop rim-farm.service   # 进程会直接退出（见上文说明）
+```
+
+**看门狗级**（会触发真实复位，谨慎执行）：
+
+```bash
+sync
+echo 1 | sudo tee /proc/sys/kernel/sysrq
+echo c | sudo tee /proc/sysrq-trigger   # 立即触发内核崩溃
+```
+
+树莓派应在看门狗超时内自动复位并正常启动。若一直卡住说明看门狗未生效，用 `sudo wdctl` 复查。
+执行前先 `sync` 并选择合适时间——崩溃对可写文件系统有风险。
+
+#### 4. 注意事项
+
+- 看门狗复位对 SD 卡等效于直接断电，频繁复位有文件系统损坏风险。长期无人值守的设备建议配合只读根文件系统或减少 SD 写入的方案（如 log2ram）。
+- 看门狗会"隐藏"故障：如果树莓派反复重启，表面一切正常，实际根因还在。定期用 `uptime` 检查运行时长，用 `journalctl -b -1 -e` 查看上次启动结束前的日志。
+- 看门狗无法应对断电或供电不足（brownout），请使用规格足够的电源——供电不稳正是很多"死机"的根源。
+
 ### 进度追踪
 
 | 功能      | 开发状态  |
