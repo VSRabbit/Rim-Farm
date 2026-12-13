@@ -2,15 +2,31 @@
 
 [English](README.md) | [简体中文](README_zh.md)
 
+### Facility Building Tutorial
+A step-by-step illustrated guide to building the PVC S-shaped pipe hydroponic facility (materials → construction → seedling raising → transplanting → management → harvest):
+
+- [English](docs/hydroponics-tutorial.md) | [简体中文](docs/hydroponics-tutorial-zh.md)
+
+### Growth Timelapse
+A day-in-the-life timelapse (12:00 slot, white-balanced):
+
+![12:00 growth timelapse](docs/gifs/timelapse_1200.gif)
+
 ## Project Overview
 **Rim Farm** is an innovative hydroponic farming project, integrating intelligent control technology, designed to allow people to grow vegetables and fruits in almost any environment.
+
+### Main Features
+
+- **Scheduled pump & air-pump control**: automatic watering and aeration according to configured time windows, no manual attention needed
+- **Scheduled photography**: captures plant photos at configured times and saves them locally, recording the full growth process
+- **Email subscription**: subscribers can request the latest photos by email, and the system replies automatically
 
 ### Project Background
 As globalization progresses, the vulnerability of food supply chains has become increasingly apparent. Sudden events such as natural disasters, pandemics, or political conflicts can disrupt traditional agricultural production, leading to food shortages. At the same time, rapid urbanization has distanced many people from traditional agriculture, making it harder to access fresh, safe, and healthy food. **Rim Farm** ensures that vegetables and fruits can be grown reliably even in extreme conditions.
 
 ### Key Features
 
-- **Green & Low-carbon**: Uses renewable energy sources like solar and wind power
+- **Green & Low-carbon**: Can use renewable energy sources such as solar and wind power
 - **Smart Control**: Features advanced automation and sensor systems
 - **Cost-effective**: Uses affordable and easily available materials
 - **Adaptable**: Works in various environments (indoor/outdoor)
@@ -25,12 +41,37 @@ If you are interested in **Rim Farm**, we welcome your participation in developm
 ---
 > *"Let's plant the future together."*
 
+### Email Subscription
+
+Rim Farm can send you the latest plant photos by email on request:
+
+**How it works**
+
+1. Add your email address to the `email.subscribers` list in the config file;
+2. Send an email from that address to the sender mailbox (`sender_email`) with the word `check` in the subject (case-insensitive);
+3. The system checks the inbox every 1 minute, recognizes matching unread emails, and automatically replies with the latest photos;
+4. Each reply includes up to 6 most recent photos — 5MB per image, 20MB in total (larger ones are skipped).
+
+**Mailbox setup (QQ Mail by default)**
+
+QQ Mail is the default provider because generating an authorization code is straightforward:
+
+1. Log in to QQ Mail on the web → Settings → Account, and enable the IMAP/SMTP service;
+2. Generate an **authorization code** (a token, not your account password);
+3. Fill in `sender_email` in `config/config.json`, and use the authorization code as `sender_password`.
+   To keep the token out of the config file, provide it via the environment variable `RIM_FARM_EMAIL_PASSWORD` instead (the environment variable takes precedence).
+
+To use another email provider (Gmail, Outlook, etc.), just change the IMAP/SMTP server addresses in `src/email_module.py` (currently `imap.qq.com:993` / `smtp.qq.com:465`); nothing else needs to change.
+
+> Security note: keep the authorization token private; `config/config.json` is excluded by `.gitignore`, so don't commit it.
+
 ### Configuration
 
 1. Copy `config/config_example.json` to `config/config.json` and fill in your settings.
-2. Optionally set the environment variable `RIM_FARM_EMAIL_PASSWORD` to keep the email password out of the config file (it takes precedence over the config value).
+2. Optionally set the environment variable `RIM_FARM_EMAIL_PASSWORD` to the email authorization token (not your account password) so it stays out of the config file (it takes precedence over the config value).
 3. Install Python dependencies with `pip install -r requirements.txt`; the camera module requires the system tool `libcamera-jpeg` (part of the Raspberry Pi OS camera stack).
 4. Run `python src/main.py` — the config file is resolved relative to the project root, so it can be started from any directory.
+5. Photos in `cam/` older than 30 days are removed automatically to keep the SD card from filling up (adjustable via `CameraModule.PHOTO_RETENTION_DAYS`).
 
 ### Deployment
 
@@ -64,7 +105,7 @@ For stable long-term operation, register Rim Farm as a systemd service and enabl
 > Notes:
 > - The app currently only handles Ctrl+C (SIGINT). systemd stop/restart sends SIGTERM, which terminates the process immediately without GPIO cleanup; the impact is minor since the pump state resyncs within 30 seconds after restart.
 > - Do not use `WatchdogSec=` in this unit: the app sends no sd_notify heartbeats, so systemd would restart it every cycle. Process-level keep-alive is handled by `Restart=always`.
-> - To pass the email password via environment variable, add `Environment=RIM_FARM_EMAIL_PASSWORD=...` or `EnvironmentFile=` under `[Service]` (mind file permissions).
+> - To pass the email authorization token via environment variable, add `Environment=RIM_FARM_EMAIL_PASSWORD=...` or `EnvironmentFile=` under `[Service]` (mind file permissions).
 
 #### 2. Enable the hardware watchdog (systemd-managed)
 
@@ -123,7 +164,6 @@ The Pi should reset within the watchdog timeout and boot normally. If it stays f
 
 #### 4. Caveats
 
-- A watchdog reset is, for the SD card, a power cut; frequent resets risk filesystem corruption. For unattended appliances consider a read-only root or write-reduction (e.g. log2ram).
 - The watchdog can hide failures: if the Pi reboots repeatedly it looks healthy at a glance. Check `uptime` regularly and inspect `journalctl -b -1 -e` for the end of the previous boot.
 - The watchdog cannot help with power loss or brownouts — use an adequately rated PSU.
 

@@ -2,8 +2,24 @@
 
 [English](README.md) | [简体中文](README_zh.md)
 
+### 设施搭建教程
+PVC S 形管道水培设施的图文搭建指南（备料 → 搭建 → 育苗 → 定植 → 管理 → 收获）：
+
+- [简体中文](docs/hydroponics-tutorial-zh.md) | [English](docs/hydroponics-tutorial.md)
+
+### 生长延时
+一天中的延时影像（12:00 时刻，白平衡处理）：
+
+![12:00 生长延时](docs/gifs/timelapse_1200.gif)
+
 ## 项目简介
 **Rim Farm** 是一个创新的水培农业项目，结合了智能控制技术，旨在让人们可以在几乎任何环境下进行蔬菜和水果种植。
+
+### 主要功能
+
+- **定时水泵/气泵控制**：按照配置的时间段自动浇水、换气，无需人工值守
+- **定时摄像**：在配置的时间点自动拍摄植物照片并保存到本地，记录完整的生长过程
+- **邮件订阅**：订阅者向发件邮箱发送主题包含 `check` 的邮件，系统会自动回复最新的植物照片
 
 ### 项目背景
   
@@ -11,7 +27,7 @@
 
 ### 核心特点
 
-- **低碳环保**：采用太阳能、风能等可再生能源
+- **低碳环保**：可采用太阳能、风能等可再生能源
 - **智能控制**：配备先进的自动化和传感系统
 - **经济实惠**：使用经济且易获得的材料
 - **适应性强**：适用于各种环境（室内/室外）
@@ -26,12 +42,37 @@
 ---
 > *"让我们一起种植未来。"*
 
+### 邮件订阅
+
+Rim Farm 支持通过邮件远程获取植物的最新照片：
+
+**工作流程**
+
+1. 在配置文件 `email.subscribers` 列表中加入你的邮箱地址；
+2. 从该邮箱向发件邮箱（`sender_email`）发送一封邮件，主题中包含 `check` 一词（不区分大小写）；
+3. 系统每 1 分钟检查一次收件箱，自动识别符合条件的未读邮件并回复最新照片；
+4. 每封回复邮件最多附带 6 张最新照片，单张限 5MB、总计限 20MB（超出的自动跳过）。
+
+**邮箱配置（默认使用 QQ 邮箱）**
+
+默认选用 QQ 邮箱是因为申请授权码简单：
+
+1. 登录 QQ 邮箱网页版 → 设置 → 账户，开启 IMAP/SMTP 服务；
+2. 生成**授权码**（一串 token，不是 QQ 密码）；
+3. 在 `config/config.json` 中填写 `sender_email`，`sender_password` 填授权码。
+   也可以不把授权码写进配置文件，改用环境变量 `RIM_FARM_EMAIL_PASSWORD` 提供（环境变量优先于配置文件）。
+
+如需使用其他邮件服务商（Gmail、Outlook 等），只需修改 `src/email_module.py` 中的 IMAP/SMTP 服务器地址（当前为 `imap.qq.com:993` / `smtp.qq.com:465`），其余代码无需改动。
+
+> 安全提示：授权码请妥善保管；`config/config.json` 已被 `.gitignore` 排除，请勿提交到仓库。
+
 ### 配置说明
 
 1. 将 `config/config_example.json` 复制为 `config/config.json` 并填写配置。
-2. 可选：设置环境变量 `RIM_FARM_EMAIL_PASSWORD` 提供邮箱密码，避免明文写在配置文件里（环境变量优先于配置文件）。
+2. 可选：设置环境变量 `RIM_FARM_EMAIL_PASSWORD` 提供邮箱授权码（token，非账户密码），避免明文写在配置文件里（环境变量优先于配置文件）。
 3. 使用 `pip install -r requirements.txt` 安装 Python 依赖；摄像模块依赖系统工具 `libcamera-jpeg`（树莓派 OS 摄像头套件自带）。
 4. 运行 `python src/main.py` —— 配置文件按项目根目录解析，可在任意目录启动。
+5. `cam/` 中的照片超过 30 天会被自动清理，避免占满 SD 卡（保留天数可通过 `CameraModule.PHOTO_RETENTION_DAYS` 调整）。
 
 ### 部署
 
@@ -70,7 +111,7 @@
 >   如果希望 stop/restart 时也优雅清理，可在 `main.py` 中注册 SIGTERM 处理函数（设置一个
 >   `threading.Event`，主循环改为 `while not stop_event.wait(1)`，退出前执行清理）。
 > - 不要在本服务单元中使用 `WatchdogSec=`：程序不发送 sd_notify 心跳，systemd 会在每个周期误判服务无响应而反复重启它。进程级保活由 `Restart=always` 负责即可。
-> - 如需用环境变量提供邮箱密码，可在 `[Service]` 段加 `Environment=RIM_FARM_EMAIL_PASSWORD=...` 或 `EnvironmentFile=`（注意文件权限）。
+> - 如需用环境变量提供邮箱授权码，可在 `[Service]` 段加 `Environment=RIM_FARM_EMAIL_PASSWORD=...` 或 `EnvironmentFile=`（注意文件权限）。
 
 #### 2. 启用硬件看门狗（systemd 喂狗）
 
@@ -133,7 +174,6 @@ echo c | sudo tee /proc/sysrq-trigger   # 立即触发内核崩溃
 
 #### 4. 注意事项
 
-- 看门狗复位对 SD 卡等效于直接断电，频繁复位有文件系统损坏风险。长期无人值守的设备建议配合只读根文件系统或减少 SD 写入的方案（如 log2ram）。
 - 看门狗会"隐藏"故障：如果树莓派反复重启，表面一切正常，实际根因还在。定期用 `uptime` 检查运行时长，用 `journalctl -b -1 -e` 查看上次启动结束前的日志。
 - 看门狗无法应对断电或供电不足（brownout），请使用规格足够的电源——供电不稳正是很多"死机"的根源。
 
