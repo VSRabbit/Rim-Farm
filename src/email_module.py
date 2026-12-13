@@ -12,14 +12,16 @@ import email
 from logger_utils import setup_logger
 
 class EmailNotifier:
-    def __init__(self, config):
+    def __init__(self, config, cam_path=None):
         self.logger = setup_logger("email", "email")
         self.email = config['sender_email']
         # The password may be provided via environment variable so it does
         # not have to be stored in the config file.
         self.password = os.environ.get("RIM_FARM_EMAIL_PASSWORD") or config['sender_password']
         self.subscribers = config['subscribers']
-        self.cam_path = Path("cam")
+        # Use the camera module's save_path when provided, so email replies
+        # always look at the same directory photos are written to.
+        self.cam_path = Path(cam_path) if cam_path else Path("cam")
         self.last_imap_check = 0
         self.last_smtp_check = 0
         self.check_interval = 300  # 5 minutes
@@ -39,6 +41,10 @@ class EmailNotifier:
             # Create new IMAP connection
             self.imap = imaplib.IMAP4_SSL("imap.qq.com", 993)
             self.imap.login(self.email, self.password)
+            # Select the mailbox right away: when this runs as a mid-loop
+            # reconnect, fetch/store must not fail for lack of a selected
+            # mailbox.
+            self.imap.select('INBOX')
             self.logger.info("IMAP connection established")
             return True
             
@@ -76,8 +82,10 @@ class EmailNotifier:
                 return []
                 
             self.logger.debug(f"Scanning for images in: {self.cam_path}")
+            # is_file() excludes directories, symlinks and other special
+            # files, so only regular photo files are ever considered.
             images = sorted(
-                [f for f in self.cam_path.glob("*.jpg")],
+                [f for f in self.cam_path.glob("*.jpg") if f.is_file()],
                 key=lambda x: x.stat().st_mtime,
                 reverse=True
             )
@@ -131,52 +139,65 @@ class EmailNotifier:
     def send_response(self, to_addr, images):
         """Send response email with images"""
         try:
+            # Process the images first so the message body can report the
+            # number of photos actually attached.
+            total_size = 0
+            attachments = []  # list of (filename, MIMEImage)
+
+            for i, img_path in enumerate(images, 1):
+                self.logger.debug(f"Processing image {i}/{len(images)}: {img_path.name}")
+                try:
+                    # Check the size on disk BEFORE reading: a huge file
+                    # must never be loaded into memory (OOM guard).
+                    try:
+                        img_size = img_path.stat().st_size
+                    except OSError as e:
+                        self.logger.error(f"Failed to stat image {img_path}: {str(e)}")
+                        continue
+
+                    # Check individual image size (5MB limit)
+                    if img_size > 5 * 1024 * 1024:
+                        self.logger.warning(f"Skipping {img_path.name}: size {img_size/1024/1024:.1f}MB exceeds 5MB limit")
+                        continue
+
+                    # Check accumulated size
+                    if total_size + img_size > 20 * 1024 * 1024:
+                        self.logger.warning("Total size would exceed 20MB limit, stopping here")
+                        break
+
+                    with open(img_path, 'rb') as f:
+                        img_data = f.read()
+
+                    # MIMEImage raises on data that is not a recognizable
+                    # image; skip corrupt files individually instead of
+                    # failing the whole reply (which would be retried
+                    # forever and block the mail loop).
+                    img = MIMEImage(img_data)
+                    img.add_header('Content-Disposition', 'attachment', filename=img_path.name)
+                    attachments.append((img_path.name, img))
+                    total_size += len(img_data)
+
+                except Exception as e:
+                    self.logger.error(f"Failed to process image {img_path}: {str(e)}")
+                    continue
+
             msg = MIMEMultipart()
             msg['Subject'] = 'Plant Photos Response'
             msg['From'] = self.email
             msg['To'] = to_addr
-            
-            # Add text content
-            text = MIMEText(f"Here are the latest {len(images)} photos.", 'plain')
-            msg.attach(text)
-            
-            # Add images with progress logging and size limit check
-            total_size = 0
-            processed_images = []
-            
-            for i, img_path in enumerate(images, 1):
-                self.logger.debug(f"Processing image {i}/{len(images)}: {img_path.name}")
-                try:
-                    with open(img_path, 'rb') as f:
-                        img_data = f.read()
-                        img_size = len(img_data)
-                        
-                        # Check individual image size (5MB limit)
-                        if img_size > 5 * 1024 * 1024:
-                            self.logger.warning(f"Skipping {img_path.name}: size {img_size/1024/1024:.1f}MB exceeds 5MB limit")
-                            continue
-                            
-                        # Check accumulated size
-                        if total_size + img_size > 20 * 1024 * 1024:
-                            self.logger.warning("Total size would exceed 20MB limit, stopping here")
-                            break
-                            
-                        img = MIMEImage(img_data)
-                        img.add_header('Content-Disposition', 'attachment', filename=img_path.name)
-                        msg.attach(img)
-                        total_size += img_size
-                        processed_images.append(img_path.name)
-                        
-                except Exception as e:
-                    self.logger.error(f"Failed to process image {img_path}: {str(e)}")
-                    continue
-            
-            if not processed_images:
-                self.logger.error("No images were successfully processed")
-                return False
-                
-            self.logger.info(f"Attempting to send email with {len(processed_images)} images ({total_size/1024/1024:.1f}MB)")
-            
+
+            if attachments:
+                msg.attach(MIMEText(f"Here are the latest {len(attachments)} photos.", 'plain'))
+                for name, img in attachments:
+                    msg.attach(img)
+                self.logger.info(f"Attempting to send email with {len(attachments)} images ({total_size/1024/1024:.1f}MB)")
+            else:
+                # Nothing fits within the size limits: answer with a plain
+                # text notice so the request is resolved (and marked read)
+                # instead of being retried forever.
+                self.logger.warning("No images available within size limits; sending text-only notice")
+                msg.attach(MIMEText("No photos are currently available within the size limits.", 'plain'))
+
             # Send email with retry mechanism
             try:
                 if self.send_with_retry(msg, to_addr):
@@ -185,53 +206,90 @@ class EmailNotifier:
                 else:
                     self.logger.error("All send attempts failed")
                     return False
-                    
+
             except Exception as e:
                 self.logger.error(f"Failed to send response: {str(e)}")
                 return False
-                
+
         except Exception as e:
             self.logger.error(f"Failed to send response: {str(e)}")
             return False
 
     def process_email(self, num):
         """Process a single email and send response if needed
-        
+
         Args:
             num: Email message number/ID
-            
+
         Returns:
-            bool: True if processed successfully and should be marked as read
+            "processed": the message was fully handled (a reply was sent,
+                         or it is not a request and can be marked as read);
+            "failed":    processing failed; leave the message unread so it
+                         is retried on the next cycle.
         """
         # Get email content
-        _, msg = self.imap.fetch(num, '(RFC822)')
+        resp_type, msg = self.imap.fetch(num, '(RFC822)')
+        if resp_type != 'OK' or not msg or not isinstance(msg[0], tuple):
+            self.logger.error(f"Fetch failed for message {num}")
+            return "failed"
+
         email_body = msg[0][1]
         email_message = email.message_from_bytes(email_body)
-        
-        # Get sender and subject
-        subject = decode_header(email_message["Subject"])[0][0]
-        if isinstance(subject, bytes):
-            subject = subject.decode()
-        
-        from_addr = email.utils.parseaddr(email_message["From"])[1]
-        
+
+        # Decode the subject from ALL encoded segments; a missing or
+        # malformed Subject must not break the loop.
+        subject = ""
+        try:
+            raw_subject = email_message["Subject"]
+            if raw_subject is not None:
+                parts = []
+                for data, charset in decode_header(raw_subject):
+                    if isinstance(data, bytes):
+                        parts.append(data.decode(charset or "utf-8", errors="replace"))
+                    else:
+                        parts.append(data)
+                subject = "".join(parts)
+        except Exception as e:
+            self.logger.warning(f"Could not decode Subject of message {num}: {e}")
+
+        try:
+            from_addr = email.utils.parseaddr(email_message["From"])[1].lower()
+        except Exception:
+            from_addr = ""
+
+        # Email addresses are case-insensitive; compare both sides lowered.
+        subscribers_lower = {str(s).lower() for s in self.subscribers}
+
         # Check if this is a valid request
-        if from_addr in self.subscribers and "check" in subject.lower():
+        if from_addr in subscribers_lower and "check" in subject.lower():
             self.logger.info(f"Processing check request from {from_addr}")
             images = self.get_latest_images()
-            
+
             if images:
                 if self.send_response(from_addr, images):
-                    return True
+                    return "processed"
                 else:
                     self.logger.error(f"Failed to send response to {from_addr}")
-                    return False
+                    return "failed"
             else:
                 self.logger.warning("No images available to send")
-                return False
+                return "failed"
         else:
+            # Not a request (or not from a subscriber): handled, so it can
+            # be marked as read instead of being re-fetched every cycle.
             self.logger.debug(f"Skipping email from {from_addr}, subject: {subject}")
-            return False
+            return "processed"
+
+    def mark_seen(self, num):
+        """Mark a message as read, reconnecting first if needed."""
+        if not self.ensure_imap_connection():
+            self.logger.error("Lost IMAP connection while trying to mark message as read")
+            return
+        try:
+            self.imap.store(num, '+FLAGS', '\\Seen')
+            self.logger.info(f"Message {num} marked as read")
+        except Exception as e:
+            self.logger.error(f"Failed to mark message {num} as read: {str(e)}")
 
     def check_emails(self):
         """Check new emails"""
@@ -241,28 +299,20 @@ class EmailNotifier:
         try:
             self.imap.select('INBOX')
             _, messages = self.imap.search(None, 'UNSEEN')
-            
+
             if not messages[0]:
                 return
-                
+
             for num in messages[0].split():
                 try:
                     # Process email and send response
-                    if self.process_email(num):
-                        # Ensure connection before marking as read
-                        if self.ensure_imap_connection():
-                            try:
-                                self.imap.store(num, '+FLAGS', '\\Seen')
-                                self.logger.info(f"Message {num} marked as read")
-                            except Exception as e:
-                                self.logger.error(f"Failed to mark message {num} as read: {str(e)}")
-                        else:
-                            self.logger.error("Lost IMAP connection while trying to mark message as read")
-                    
+                    if self.process_email(num) == "processed":
+                        self.mark_seen(num)
+
                 except Exception as e:
                     self.logger.error(f"Error processing email {num}: {str(e)}")
                     continue
-                    
+
         except Exception as e:
             self.logger.error(f"Error checking emails: {str(e)}")
             self.imap = None  # Force reconnection next time

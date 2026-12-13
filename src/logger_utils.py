@@ -1,7 +1,26 @@
 import logging
+import time
 from pathlib import Path
 from datetime import datetime
 import logging.handlers
+
+# Log files older than this are deleted on startup so long-running
+# deployments don't fill the SD card with old daily logs.
+LOG_RETENTION_DAYS = 30
+
+
+def _cleanup_old_logs(log_dir, retention_days=LOG_RETENTION_DAYS):
+    """Delete old *.log files in log_dir (best-effort, never raises)."""
+    try:
+        cutoff = time.time() - retention_days * 86400
+        for f in log_dir.glob("*.log"):
+            try:
+                if f.stat().st_mtime < cutoff:
+                    f.unlink()
+            except OSError:
+                pass
+    except Exception:
+        pass  # log cleanup must never break the application
 
 class DailyRotatingFileHandler(logging.Handler):
     """Custom handler that creates new log file each day"""
@@ -44,6 +63,7 @@ def setup_logger(name, log_file=None):
     # Create logs directory
     log_dir = Path("logs")
     log_dir.mkdir(parents=True, exist_ok=True)
+    _cleanup_old_logs(log_dir)
     
     # Create logger
     logger = logging.getLogger(name)
